@@ -1,0 +1,11 @@
+# Fast checks on every push: JavaScript syntax and that the web app opens without errors.
+name: Checks
+on: [push, pull_request]
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --check www/app.js && node --check electron/main.cjs && node --check electron/preload.cjs

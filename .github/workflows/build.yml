@@ -1,0 +1,115 @@
+# Builds Compass for Windows, Android and iPhone on GitHub's servers.
+# Every push to main produces downloadable files under the run's "Artifacts".
+# Pushing a tag like v1.0.0 also publishes them on the repository's Releases page.
+name: Build Compass apps
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Build installer and portable app
+        run: npx electron-builder --win --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compass-windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  android:
+    name: Android app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21', cache: gradle }
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+      - run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - run: npx cap sync android
+      - name: Build signed APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PversionCode=${{ github.run_number }} -PversionName=$VERSION
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ secrets.ANDROID_KEYSTORE_FILE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - run: cp android/app/build/outputs/apk/release/app-release.apk "Compass-Android-$VERSION.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compass-android
+          path: Compass-Android-*.apk
+          if-no-files-found: error
+
+  ios:
+    name: iPhone app (unsigned)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - run: npm ci
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+      - run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - run: npx cap sync ios
+      - name: Build the app without code signing
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-ios \
+            MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package as .ipa for sideloading
+        run: |
+          mkdir -p Payload
+          cp -R build-ios/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry "Compass-iPhone-unsigned-$VERSION.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compass-iphone
+          path: Compass-iPhone-unsigned-*.ipa
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          fail_on_unmatched_files: false
+          body: |
+            ## Install Compass
+            **Windows:** download `Compass-Setup-…exe` and run it. If Windows SmartScreen appears, choose *More info → Run anyway* (the app is not code-signed). `Compass-Portable-…exe` runs without installing.
+            **Android:** download `Compass-Android-…apk` on your phone, open it, and allow installing from this source when asked. New versions install over the old one and keep your data.
+            **iPhone:** `Compass-iPhone-unsigned-…ipa` must be signed before it installs. Use Sideloadly or AltStore with your Apple ID (free, re-sign every 7 days), or an Apple Developer account for permanent installs. See README.

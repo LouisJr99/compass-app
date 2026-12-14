@@ -1,0 +1,35 @@
+{
+  "appId": "app.compasslife.companion",
+  "appName": "Compass",
+  "webDir": "www",
+  "backgroundColor": "#100c09",
+  "android": {
+    "backgroundColor": "#100c09",
+    "allowMixedContent": false
+  },
+  "ios": {
+    "backgroundColor": "#100c09",
+    "contentInset": "never",
+    "scheme": "Compass"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    },
+    "SplashScreen": {
+      "launchShowDuration": 900,
+      "launchAutoHide": true,
+      "backgroundColor": "#100c09",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#100c09",
+      "overlaysWebView": false
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_compass",
+      "iconColor": "#E3A857"
+    }
+  }
+}
