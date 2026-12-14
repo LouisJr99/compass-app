@@ -1,6 +1,6 @@
 # Builds Compass for Windows, Android and iPhone on GitHub's servers.
 # Every push to main produces downloadable files under the run's "Artifacts".
-# Pushing a tag like v1.0.0 also publishes them on the repository's Releases page.
+# Each successful build of main is also published on the Releases page as v<version from package.json>.
 name: Build Compass apps
 
 on:
@@ -110,14 +110,22 @@ jobs:
 
   release:
     name: Publish release
-    if: always() && startsWith(github.ref, 'refs/tags/v')
+    if: always() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && (needs.windows.result == 'success' || needs.android.result == 'success' || needs.ios.result == 'success')
     needs: [windows, android, ios]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: package.json, sparse-checkout-cone-mode: false }
+      - run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with: { path: out, merge-multiple: true }
+      - run: ls -la out
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ env.VERSION }}
+          name: Compass ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          make_latest: 'true'
           files: out/*
           fail_on_unmatched_files: false
           body: |
