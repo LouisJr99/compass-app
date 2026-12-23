@@ -9,3 +9,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: node --check www/app.js && node --check electron/main.cjs && node --check electron/preload.cjs
+      - name: Install test tools
+        working-directory: test
+        run: npm ci
+      - name: Run the app tests in a simulated browser
+        working-directory: test
+        run: npm test

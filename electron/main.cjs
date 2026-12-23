@@ -125,7 +125,10 @@ ipcMain.handle('ai:ask', async (_e, body) => {
   try { const buf = fs.readFileSync(keyFile()); key = safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(buf) : buf.toString('utf8'); } catch {}
   if (!key) return { ok: false, status: 401, error: 'No API key saved' };
   try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify(body) });
+    const headers = { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' };
+    // Server-side fallbacks (a safety decline is retried on a suitable model) need their beta header.
+    if (body && body.fallbacks) headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, json: j, error: j?.error?.message };
   } catch (err) { return { ok: false, status: 0, error: String(err && err.message || err) }; }

@@ -232,23 +232,37 @@ function aiBox(key,saved,label,ph){
 }
 function paintAI(key){const el=document.getElementById('ai-'+key);if(el)el.innerHTML=aiBody(key,'');const b=document.getElementById('aib-'+key);if(b)b.disabled=!!AI[key]?.busy}
 function apiErr(status,msg){return{code:status===401||status===403?'bad_key':status===429?'rate_limited':status===529||status===503?'overloaded':status===0?'offline':'http',message:msg||('HTTP '+status)}}
-async function llm(prompt,maxTokens=1800,onText){
+// Current Claude models think before they answer, and that thinking counts toward max_tokens,
+// so the budget has to leave room for both. Effort keeps advice quick and affordable.
+async function llm(prompt,maxTokens=8000,onText,effort='medium'){
  if(sample){const r=await sample(prompt,{cache:false,onText});return r.text}
- const body={model:S.settings?.model||MODELS[0][0],max_tokens:maxTokens,messages:[{role:'user',content:prompt}]};
- const pick=j=>(j?.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('\n').trim();
- if(ELN){const r=await ELN.ask(body);if(!r.ok)throw apiErr(r.status,r.error);return pick(r.json)}
+ const model=S.settings?.model||MODELS[0][0];
+ const body={model,max_tokens:maxTokens,output_config:{effort},messages:[{role:'user',content:prompt}]};
+ // If a safety check declines the request, let the API retry it on a suitable model instead of failing.
+ if(!/haiku/.test(model))body.fallbacks='default';
+ if(ELN){const r=await ELN.ask(body);if(!r.ok)throw apiErr(r.status,r.error);return answer(r.json)}
  const key=await Key.get();if(!key)throw apiErr(401,'No API key saved');
- let r;try{r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify(body)})}catch(e){throw apiErr(0,e?.message)}
+ const headers={'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'};
+ if(body.fallbacks)headers['anthropic-beta']=FALLBACK_BETA;
+ let r;try{r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers,body:JSON.stringify(body)})}catch(e){throw apiErr(0,e?.message)}
  let j={};try{j=await r.json()}catch{}
  if(!r.ok)throw apiErr(r.status,j?.error?.message);
- return pick(j);
+ return answer(j);
 }
-const AIERR={bad_key:'Your API key was refused. Check it in Settings.',rate_limited:'Too many requests right now. Give it a minute and try again.',overloaded:'Claude is very busy right now. Try again in a minute.',offline:'You seem to be offline. Ask Claude needs internet; everything else in Compass works offline.',not_granted:'Claude help was not allowed. The built-in guidance still works.'};
+const FALLBACK_BETA='server-side-fallback-2026-07-01';
+// Turn a Messages API response into the text to show, with a clear message when there is none.
+function answer(j){
+ const text=(j?.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('\n').trim();
+ if(j?.stop_reason==='refusal')throw{code:'refusal',message:j?.stop_details?.explanation||''};
+ if(j?.stop_reason==='max_tokens'){if(!text)throw{code:'cut'};return text+'\n\n(This answer was cut short. Ask again with a narrower question for the rest.)'}
+ return text;
+}
+const AIERR={bad_key:'Your API key was refused. Check it in Settings.',rate_limited:'Too many requests right now. Give it a minute and try again.',overloaded:'Claude is very busy right now. Try again in a minute.',offline:'You seem to be offline. Ask Claude needs internet; everything else in Compass works offline.',not_granted:'Claude help was not allowed. The built-in guidance still works.',refusal:'Claude declined to answer this one. Try rewording the question.',cut:'Claude ran out of room before answering. Try a shorter, more specific question.'};
 async function askAI(key,prompt,save){
  if(!aiReady()){toast('Add your API key in Settings first');return}
  if(AI[key]?.busy)return;
  AI[key]={busy:true,text:''};paintAI(key);
- try{const text=await llm(prompt,1800,({text})=>{AI[key].text=text;paintAI(key)});if(!text)throw{code:'http',message:'Claude returned an empty answer.'};AI[key]={busy:false,text};paintAI(key);save(text);buzz('ok')}
+ try{const text=await llm(prompt,8000,({text})=>{AI[key].text=text;paintAI(key)});if(!text)throw{code:'http',message:'Claude returned an empty answer.'};AI[key]={busy:false,text};paintAI(key);save(text);buzz('ok')}
  catch(e){AI[key]={busy:false,text:'',err:AIERR[e?.code]||('Could not get advice. '+(e?.message||''))};if(e?.code==='not_granted')sample=null;paintAI(key)}
 }
 
@@ -1017,7 +1031,7 @@ document.addEventListener('click',async e=>{
  case'install':if(desk?.install){const f=installState==='installed'&&desk.install.open?desk.install.open():desk.install.request();f.then(r=>{if(r==='installed'){installState='installed';render()}},()=>toast('Install is not available here'))}break;
  case'saveKey':{const v=($('#s-key')?.value||'').trim();if(!v){toast('Paste your key first');return}if(!/^sk-ant-/.test(v)){keyMsg='<span class="errmsg">That does not look like an Anthropic key. Keys start with sk-ant-.</span>';render();return}await Key.set(v);hasKey=true;keyMsg='<span class="okmsg">Key saved on this device.</span>';render();break}
  case'clearKey':await Key.set('');hasKey=false;keyMsg='Key removed.';render();break;
- case'testKey':{keyMsg='Testing…';const el=$('#keyMsg');if(el)el.textContent='Testing…';try{const r=await llm('Reply with the single word: ready',8);keyMsg=`<span class="okmsg">Connected. Claude says: ${esc(r.slice(0,40))}</span>`}catch(err){keyMsg=`<span class="errmsg">${esc(AIERR[err?.code]||err?.message||'Could not connect')}</span>`}render();break}
+ case'testKey':{keyMsg='Testing…';const el=$('#keyMsg');if(el)el.textContent='Testing…';try{const r=await llm('Reply with the single word: ready',400,null,'low');keyMsg=`<span class="okmsg">Connected. Claude says: ${esc(r.slice(0,40))}</span>`}catch(err){keyMsg=`<span class="errmsg">${esc(AIERR[err?.code]||err?.message||'Could not connect')}</span>`}render();break}
  /* onboarding */
  case'onbNext':{if(onbStep===0){const nm=($('#ob-name')?.value||'').trim().slice(0,40);const s=clone(S.settings||{});if(nm)s.name=nm;S.settings=s}if(onbStep===1){const w=$('#ob-wake')?.value||'06:00',sl=$('#ob-sleep')?.value||'22:00';S.prefs={...S.prefs,day:{...pref('day'),wake:w,sleep:sl}}}onbStep=Math.min(2,onbStep+1);document.activeElement?.blur();$('#main').innerHTML=vOnboard();$('#main').scrollTop=0;break}
  case'onbBack':onbStep=Math.max(0,onbStep-1);$('#main').innerHTML=vOnboard();break;
@@ -1134,7 +1148,7 @@ function startTicker(){
   const st=S.settings||{};if(!st.remind&&!st.remindEvening)return;
   const now=new Date(),key=ymd(now),m=now.getHours()*60+now.getMinutes(),lead=+st.remindLead||0;
   const send=(k,title,body)=>{if(fired.has(k))return;fired.add(k);if(ELN)ELN.notify(title,body);else if('Notification' in window&&Notification.permission==='granted'){try{new Notification(title,{body,icon:'icon-180.png'})}catch{}}};
-  if(st.remind)for(const[id,b]of Object.entries(S.routine)){if(b.days?.length&&!b.days.includes(now.getDay()))continue;if(((toMin(b.start)-lead)+1440)%1440===m)send(key+id,(lead?`In ${lead} min: `:'')+b.title,`${b.start}${b.end?' to '+b.end:''} · ${areaOf(b.area).name}`)}
+  if(st.remind)for(const[id,b]of Object.entries(S.routine)){const early=toMin(b.start)-lead<0,bday=(now.getDay()+(early?1:0))%7;if(b.days?.length&&!b.days.includes(bday))continue;if(((toMin(b.start)-lead)+1440)%1440===m)send(key+id,(lead?`In ${lead} min: `:'')+b.title,`${b.start}${b.end?' to '+b.end:''} · ${areaOf(b.area).name}`)}
   if(st.remindEvening&&((toMin(pref('day').sleep||'22:00')-30)+1440)%1440===m)send(key+'eve','Evening reflection',PROMPTS[now.getDay()]);
  },20000);
 }
