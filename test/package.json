@@ -1,0 +1,11 @@
+{
+  "name": "compass-tests",
+  "private": true,
+  "description": "Automated checks for the Compass web app, run in a simulated browser (jsdom). Kept apart from the app so the app builds never install these.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}
